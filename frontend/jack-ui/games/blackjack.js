@@ -1,0 +1,6 @@
+/* blackjack offline practice engine */
+(()=>{const {ranks,suits,symbols,shuffle,deck,node,card,button,area}=window.JACK_LOCAL_UTILS;
+function blackjack(root,done){const d=deck(),p=[d.pop(),d.pop()],dealer=[d.pop(),d.pop()];let ended=false;const score=a=>{let n=a.reduce((s,c)=>s+(c[0]==='A'?11:Math.min(10,ranks.indexOf(c[0])+2)),0);for(const c of a)if(c[0]==='A'&&n>21)n-=10;return n};function finish(){while(score(dealer)<17&&score(p)<=21)dealer.push(d.pop());ended=true;const a=score(p),b=score(dealer);const result=a>21?'loss':b>21||a>b?'win':a===b?'draw':'loss';render();root.append(node('h2',result==='win'?'You win!':result==='draw'?'Push — tie':'Dealer wins'));done(result)}function render(){root.replaceChildren();area(root,'Dealer',ended?dealer:[dealer[0]]);area(root,'You · '+score(p),p);if(!ended)root.append(button('Hit',()=>{p.push(d.pop());if(score(p)>=21)finish();else render()}),button('Stand',finish))}render();if(score(p)===21)finish()}
+
+window.JACK_LOCAL_GAMES.blackjack={rules:"Practice only, no bets. Hit or stand; dealer draws below 17. Aces count as 1 or 11. Closest to 21 without going over wins. Equal totals push. Simplified: no splitting, doubling, or insurance.",start:blackjack};
+})();
