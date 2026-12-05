@@ -230,7 +230,15 @@
         data.toolsUsed && data.toolsUsed.length
           ? `Tools used: ${data.toolsUsed.join(', ')} · ${data.source}`
           : data.source || 'Ask Jack';
-      addMessage(data.reply || 'No response returned.', 'bot', toolLabel);
+      const reply=addMessage(data.reply || 'No response returned.', 'bot', toolLabel);
+      if(data.voiceId && window.jackReplyAudio){
+        const listen=document.createElement('button');
+        listen.type='button';
+        listen.textContent='Listen';
+        listen.setAttribute('aria-label','Listen to Jack’s reply');
+        reply.append(listen);
+        window.jackReplyAudio(listen,data.voiceId,data.reply);
+      }
     } catch (err) {
       pending.remove();
       addMessage(err.message||'Could not reach Jack right now.', 'bot');

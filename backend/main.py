@@ -1,4 +1,5 @@
 import asyncio, base64, os, secrets, time, json, sqlite3
+from collections import OrderedDict
 from pathlib import Path
 from dataclasses import dataclass, field
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Request
@@ -67,6 +68,31 @@ class AskJack(BaseModel):
     gameKind:str|None=None
     code:str|None=None
     token:str|None=None
+
+@dataclass
+class SpokenReply:
+    text:str
+    owner:str|None
+    expires:float
+    mp3:bytes|None=None
+    lock:asyncio.Lock=field(default_factory=asyncio.Lock)
+
+spoken_replies=OrderedDict()
+
+async def synthesize(text):
+    key=os.getenv('ELEVENLABS_API_KEY')
+    voice_id=os.getenv('ELEVENLABS_VOICE_ID')
+    if not key or not voice_id:
+        raise HTTPException(503,'ElevenLabs narration is not configured.')
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            response=await client.post(f'https://api.elevenlabs.io/v1/text-to-speech/{voice_id}',
+                headers={'xi-api-key':key,'Accept':'audio/mpeg'},
+                json={'text':text,'model_id':os.getenv('ELEVENLABS_MODEL') or 'eleven_multilingual_v2'})
+            response.raise_for_status()
+            return response.content
+    except httpx.HTTPError as exc:
+        raise HTTPException(502,'ElevenLabs could not generate narration.') from exc
 
 
 def get_room(code):
@@ -338,13 +364,36 @@ async def ask_jack(req:AskJack, request:Request):
         if r.game:live=r.game.view(i)
     history=await asyncio.to_thread(_jack_bridge.profile_history,identity,game[:40] or None)
     data=await _jack_bridge.ask(msg,game[:40],history,live=live)
+    if data.get('source')!='Unavailable' and data.get('text'):
+        now=time.monotonic()
+        while spoken_replies and (len(spoken_replies)>=64 or next(iter(spoken_replies.values())).expires<=now):
+            spoken_replies.popitem(last=False)
+        reply_id=secrets.token_urlsafe(24)
+        spoken_replies[reply_id]=SpokenReply(data['text'],account['id'] if account else None,now+1800)
+        data['voiceId']=reply_id
     return dict(data,reply=data['text'],toolsUsed=data.get('toolsUsed',[]))
+
+class ReplyVoice(BaseModel):
+    reply_id:str
+
+@app.post('/api/ask-jack/voice')
+async def speak_reply(data:ReplyVoice,request:Request):
+    _jack_accounts.check_origin(request)
+    reply=spoken_replies.get(data.reply_id)
+    if not reply or reply.expires<=time.monotonic():
+        raise HTTPException(404,'This reply has expired.')
+    if reply.owner or _jack_accounts.require_account():
+        account=await asyncio.to_thread(_jack_accounts.current,request)
+        if account['id']!=reply.owner: raise HTTPException(403,'This reply belongs to another player.')
+    async with reply.lock:
+        if reply.mp3 is None:
+            _jack_accounts.rate('reply-voice:'+str(request.client.host),20,600)
+            reply.mp3=await synthesize(reply.text)
+    return Response(reply.mp3,media_type='audio/mpeg',headers={'Cache-Control':'no-store'})
 
 @app.post('/api/voice')
 async def voice(req:Voice):
     r=get_room(req.code); i=seat_for(r,req.token)
-    key=os.getenv('ELEVENLABS_API_KEY'); vid=os.getenv('ELEVENLABS_VOICE_ID')
-    if not key or not vid: raise HTTPException(503,'ElevenLabs not configured')
     if req.log:
         if not r.game:raise HTTPException(409,'No active game')
         text='\n'.join(e['text'] for e in r.game.events[-400:] if req.event is None or e['seq']>=req.event);cache_key=('log',i,r.game.events[-1]['seq'],req.event)
@@ -367,10 +416,12 @@ async def voice(req:Voice):
         if r.voice_calls.get(i,0)>=25:raise HTTPException(429,'Voice demo limit reached for this room')
         r.voice_calls[i]=r.voice_calls.get(i,0)+1
     try:
-        async with httpx.AsyncClient(timeout=25) as c:
-            res=await c.post(f'https://api.elevenlabs.io/v1/text-to-speech/{vid}',headers={'xi-api-key':key,'Accept':'audio/mpeg'},json={'text':chunk,'model_id':os.getenv('ELEVENLABS_MODEL','eleven_multilingual_v2')});res.raise_for_status()
-    except Exception:raise HTTPException(502,'ElevenLabs request failed')
-    r.audio[cache_key]=res.content;return Response(res.content,media_type='audio/mpeg',headers=headers)
+        mp3=await synthesize(chunk)
+    except HTTPException:
+        async with r.lock: r.voice_calls[i]-=1
+        raise
+    r.audio[cache_key]=mp3
+    return Response(mp3,media_type='audio/mpeg',headers=headers)
 
 from .achievements import build_achievement_router
 app.include_router(build_achievement_router(get_room, seat_for))
