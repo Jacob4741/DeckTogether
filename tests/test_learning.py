@@ -64,3 +64,19 @@ def test_goal_completes_on_match_save(isolated):
         with coach_history.database() as (db,p):
             assert db.execute("SELECT status FROM jack_journey_goals WHERE profile_hash=?",(owner,)).fetchone()[0]=='completed'
         assert c.get('/api/jack/learning').json()['active']['value']==100
+
+
+def test_measured_improvement_is_persistent_and_not_invented(isolated):
+    with TestClient(main.app) as c:
+        owner=user(c,'Alice')
+        with coach_history.database() as (db,p):
+            learning.prepare(db)
+            payload={'won':False,'points':0,'hands_completed':5,'format':'full','learning_samples':{'bid_accuracy':[1,5]}}
+            db.execute('INSERT INTO jack_coach_rounds VALUES (?,?,?,?,?,?)',(owner,'before','spades',time.time()-100,0,json.dumps(payload)))
+        d=c.post('/api/jack/learning/goal',json={'key':'bid_accuracy'}).json();assert d['active']['baseline']==20
+        for i in range(3):
+            g=Game('spades',match_format='quick');g.bids=[3,3,3,3];g.tricks=[3,3,3,4];g.finish()
+            r=SimpleNamespace(code='IMPROVE'+str(i),game=g,players=[SimpleNamespace(bot=False,coach_profile_hash=owner),None,None,None]);coach_history.save_round(r)
+        d=c.get('/api/jack/learning').json();assert any('80 percentage points better than baseline' in m['title'] for m in d['milestones'])
+        c.post('/api/jack/learning/goal',json={'key':'underbid'})
+        assert any('80 percentage points better than baseline' in m['title'] for m in c.get('/api/jack/learning').json()['milestones'])

@@ -70,10 +70,11 @@ DDL='''CREATE TABLE IF NOT EXISTS jack_journey_goals (
  id TEXT PRIMARY KEY, profile_hash TEXT NOT NULL, game TEXT NOT NULL, goal_key TEXT NOT NULL,
  selected_at DOUBLE PRECISION NOT NULL, baseline DOUBLE PRECISION, completed_at DOUBLE PRECISION,
  status TEXT NOT NULL)'''
+IMPROVEMENT_DDL='''CREATE TABLE IF NOT EXISTS jack_journey_improvements (profile_hash TEXT NOT NULL, game TEXT NOT NULL, goal_key TEXT NOT NULL, earned_at DOUBLE PRECISION NOT NULL, improvement DOUBLE PRECISION NOT NULL, PRIMARY KEY(profile_hash,game,goal_key))'''
 MAS_TRA_DDL='''CREATE TABLE IF NOT EXISTS jack_mastra_goals (profile_hash TEXT NOT NULL, game TEXT NOT NULL, room TEXT NOT NULL, goal TEXT NOT NULL, pbm_principle TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(profile_hash, game, room))'''
 
 def prepare(db):
-    history.prepare(db);db.execute(DDL);db.execute(MAS_TRA_DDL)
+    history.prepare(db);db.execute(DDL);db.execute(MAS_TRA_DDL);db.execute(IMPROVEMENT_DDL)
     db.execute('CREATE INDEX IF NOT EXISTS jack_journey_owner ON jack_journey_goals(profile_hash,game,status)')
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS jack_journey_active ON jack_journey_goals(profile_hash,game) WHERE status='active'")
 
@@ -106,14 +107,27 @@ def evaluate(data,key,selected,baseline):
         target_met=met,complete=achieved is not None,achieved_at=achieved,progress=min(100,round(len(recent)/3*100)),
         series=[dict(at=r['finished_at'],value=aggregate([r],key),format=r.get('format','legacy')) for r in observed[-12:]])
 
+def award_improvement(db,p,owner,game,key,selected,baseline,data):
+    # Record actual improvement relative to the baseline, not merely reaching a fixed target.
+    if baseline is None:return
+    observed=[r for r in data if r['finished_at']>=selected and sample(r,key)]
+    threshold=10 if GOALS[key][2]=='%' else 1
+    for i in range(2,len(observed)):
+        value=aggregate(observed[i-2:i+1],key)
+        delta=round(value-baseline if GOALS[key][3]=='up' else baseline-value,2)
+        if delta>=threshold:
+            db.execute('INSERT INTO jack_journey_improvements VALUES ('+','.join([p]*5)+') ON CONFLICT DO NOTHING',(owner,game,key,observed[i]['finished_at'],delta))
+            break
+
 def update_completed(db,p,owner,game):
     # Called in the same transaction that stores the finished match.
     prepare(db)
-    row=db.execute(f"SELECT id,goal_key,selected_at,baseline FROM jack_journey_goals WHERE profile_hash={p} AND game={p} AND status='active'",(owner,game)).fetchone()
+    row=db.execute(f"SELECT id,goal_key,selected_at,baseline,status FROM jack_journey_goals WHERE profile_hash={p} AND game={p} AND status IN ('active','completed') ORDER BY selected_at DESC LIMIT 1",(owner,game)).fetchone()
     if row and row[1] in GOALS:
-        progress=evaluate(rows(db,p,owner,game),row[1],row[2],row[3])
-        if progress['complete']:
+        data=rows(db,p,owner,game);progress=evaluate(data,row[1],row[2],row[3])
+        if row[4]=='active' and progress['complete']:
             db.execute(f"UPDATE jack_journey_goals SET status='completed',completed_at={p} WHERE id={p} AND profile_hash={p} AND status='active'",(progress['achieved_at'],row[0],owner))
+        award_improvement(db,p,owner,game,row[1],row[2],row[3],data)
 
 def recommend(data,game):
     keys=[k for k,v in GOALS.items() if v[0]==game]
@@ -132,6 +146,7 @@ def snapshot(owner,game):
             gid,key,selected,base,status,completed=current;progress=evaluate(data,key,selected,base)
             if status=='active' and progress['complete']:
                 completed=progress['achieved_at'];db.execute(f"UPDATE jack_journey_goals SET status='completed',completed_at={p} WHERE id={p} AND profile_hash={p} AND status='active'",(completed,gid,owner));status='completed'
+            award_improvement(db,p,owner,game,key,selected,base,data)
             active=dict(description(key),**progress,status=status,completed_at=completed)
         rec=recommend(data,game);coaches=db.execute(f'SELECT goal,pbm_principle FROM jack_mastra_goals WHERE profile_hash={p} AND game={p} ORDER BY created_at DESC LIMIT 5',(owner,game)).fetchall();coach=coaches[0] if coaches else None
         completed_count=db.execute(f"SELECT COUNT(DISTINCT goal_key) FROM jack_journey_goals WHERE profile_hash={p} AND game={p} AND status='completed'",(owner,game)).fetchone()[0]
@@ -141,6 +156,12 @@ def snapshot(owner,game):
         win_trend=[dict(at=r['finished_at'],value=round(100*sum(x.get('won',False) is True for x in data[max(0,i-4):i+1])/len(data[max(0,i-4):i+1]),1),format=r.get('format','legacy')) for i,r in enumerate(data) if i>=max(0,len(data)-12)]
         points_trend=[dict(at=r['finished_at'],value=round(r['points']/r['hands_completed'],2),format=r.get('format','legacy')) for r in data if r.get('hands_completed') and isinstance(r.get('points'),(int,float))][-12:] if game!='cheat' else []
         milestones=[dict(title='First completed match',value=n,target=1),dict(title='Dedicated player',value=n,target=10),dict(title='Three victories',value=w,target=3),dict(title='First personalized goal',value=int(completed_count),target=1),dict(title='Three distinct learning goals completed',value=int(completed_count),target=3)]
+        improvements=db.execute(f'SELECT goal_key,improvement FROM jack_journey_improvements WHERE profile_hash={p} AND game={p} ORDER BY earned_at DESC',(owner,game)).fetchall()
+        milestones.append(dict(title='First measured improvement',value=len(improvements),target=1))
+        for key,delta in improvements:
+            if key in GOALS:
+                unit='percentage points' if GOALS[key][2]=='%' else 'points/hand'
+                milestones.append(dict(title=GOALS[key][1]+f' — {delta:g} {unit} better than baseline',value=1,target=1))
         return dict(game=game,active=active,recommended=description(rec),coach_goal=dict(text=coach[0],principle=coach[1]) if coach else None,saved_goals=[dict(text=c[0],principle=c[1]) for c in coaches],options=[description(k) for k,v in GOALS.items() if v[0]==game],matches=n,wins=w,metric=description(metric_key),trend=trend,win_trend=win_trend,points_trend=points_trend,milestones=milestones,legacy=sum(not r.get('learning_samples') for r in data))
 
 router=APIRouter(prefix='/api/jack')
