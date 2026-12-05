@@ -18,6 +18,7 @@ app=FastAPI(title='DeckTogether')
 origins=os.getenv('FRONTEND_ORIGINS','http://localhost:8000,http://127.0.0.1:8000').split(',')
 app.add_middleware(CORSMiddleware,allow_origins=origins,allow_methods=['GET','POST'],allow_headers=['*'])
 ROOMS={}
+TURN_SECONDS=60
 
 @dataclass
 class Player:
@@ -37,6 +38,7 @@ class Room:
     chat:list=field(default_factory=list)
     lock:asyncio.Lock=field(default_factory=asyncio.Lock)
     bot_task:object=None
+    deadline:float=0
     reports:dict=field(default_factory=dict)
     audio:dict=field(default_factory=dict)
     voice_calls:dict=field(default_factory=dict)
@@ -95,7 +97,7 @@ async def broadcast(r):
                 await p.ws.send_json(dict(type='state',code=r.code,kind=r.kind,difficulty=r.difficulty,public=r.public,seat=i,host=r.host,
                     players=[dict(name=x.name,bot=x.bot,online=bool(x.ws) or x.bot,avatar=getattr(x,"avatar",None)) if x else None for x in r.players],
                     tutorial=_jack_tutorials.view(r.game) if r.tutorial and r.game else None,
-                    game=r.game.view(i) if r.game else None,chat=r.chat[-40:]))
+                    game=r.game.view(i) if r.game else None,deadline=r.deadline,chat=r.chat[-40:]))
             except Exception: p.ws=None
 
 def save_events(r):
@@ -118,19 +120,33 @@ def save_events(r):
         r.saved=True
     except Exception as exc: print('Event persistence failed:',type(exc).__name__)
 
-async def bot_loop(r):
-    while True:
-        await asyncio.sleep(.55)
-        async with r.lock:
-            g=r.game
-            if not g or g.finished or not r.players[g.turn].bot: return
-            g.act(g.turn,g.bot_action(g.turn,r.difficulty))
-            if g.finished: await asyncio.to_thread(save_events,r)
-            await broadcast(r)
+def timeout_move(g):
+    actions = g.legal_actions(g.turn)
+    action = next((a for a in actions if a['type'] in ('pass','accept')), None)
+    g.note(f'Seat {g.turn+1} ran out of time.', 'timeout', seat=g.turn)
+    g.act(g.turn, action or g.rng.choice(actions))
 
-def schedule_bots(r):
-    if not r.tutorial and r.game and not r.game.finished and r.players[r.game.turn].bot and (not r.bot_task or r.bot_task.done()):
-        r.bot_task=asyncio.create_task(bot_loop(r))
+async def scheduled_move(r, delay):
+    await asyncio.sleep(delay)
+    async with r.lock:
+        if r.bot_task is not asyncio.current_task(): return
+        g=r.game
+        if r.players[g.turn].bot:
+            g.act(g.turn,g.bot_action(g.turn,r.difficulty))
+        else:
+            timeout_move(g)
+        schedule_turn(r)
+        if g.finished: await asyncio.to_thread(save_events,r)
+        await broadcast(r)
+
+def schedule_turn(r):
+    if r.bot_task and r.bot_task is not asyncio.current_task(): r.bot_task.cancel()
+    r.bot_task=None
+    r.deadline=0
+    if r.tutorial or not r.game or r.game.finished: return
+    bot=r.players[r.game.turn].bot
+    if not bot: r.deadline=time.time()+TURN_SECONDS
+    r.bot_task=asyncio.create_task(scheduled_move(r, .55 if bot else TURN_SECONDS))
 
 @app.get('/api/health')
 def health(): return {'ok':True,'mastra':bool(_jack_bridge.agent_url()),'mastra_workflow':bool(_jack_bridge.workflow_url()),'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
@@ -194,6 +210,8 @@ async def socket(ws:WebSocket,code:str):
                     elif typ=='move':
                         if not r.game: raise ValueError('Start the game first.')
                         if r.tutorial:_jack_tutorials.advance(r.game,msg.get('action'))
+                        elif i==r.game.turn and r.deadline and time.time()>=r.deadline:
+                            timeout_move(r.game)
                         else:r.game.act(i,msg.get('action'))
                     elif typ=='tutorial_continue':
                         if not r.tutorial or i!=r.host or not r.game or r.game.turn==i:raise ValueError('No scripted bot move is ready.')
@@ -214,10 +232,12 @@ async def socket(ws:WebSocket,code:str):
                                 ROOMS.pop(r.code,None)
                                 if r.bot_task:r.bot_task.cancel()
                                 break
-                        await broadcast(r); schedule_bots(r); break
+                        if r.game and i==r.game.turn: schedule_turn(r)
+                        await broadcast(r); break
                     else: raise ValueError('Unknown action.')
+                    if typ in ('start','move'): schedule_turn(r)
                     if r.game and r.game.finished: await asyncio.to_thread(save_events,r)
-                    await broadcast(r); schedule_bots(r)
+                    await broadcast(r)
                 except ValueError as exc: await ws.send_json(dict(type='error',message=str(exc)))
     except (HTTPException,asyncio.TimeoutError):
         await ws.close(code=1008)
@@ -309,8 +329,9 @@ async def ask_jack(req:AskJack, request:Request):
     if not 1<=len(msg)<=1000:raise HTTPException(400,'Enter a question of at most 1000 characters')
     identity=_jack_accounts.digest('account:'+account['id']) if account else None
     game=req.gameKind or ''; live=None
-    if req.code and req.token:
-        r=get_room(req.code);i=seat_for(r,req.token);p=r.players[i]
+    r=ROOMS.get(req.code.strip().upper()) if req.code and req.token else None
+    if r is not None:
+        i=seat_for(r,req.token);p=r.players[i]
         if account and getattr(p,'account_id',None)!=account['id']:raise HTTPException(403,'Not your room session')
         if not account:identity=getattr(p,'coach_profile_hash',None)
         game=r.kind
