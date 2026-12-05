@@ -1,28 +1,25 @@
 
 @echo off
-title DeckTogether Server
+title DeckTogether Multiplayer Server
 cd /d "%~dp0"
 
-echo ========================================
-echo        Starting DeckTogether
-echo ========================================
-
-echo Activating Anaconda environment...
 call "%USERPROFILE%\anaconda3\Scripts\activate.bat" decktogether
 
 if errorlevel 1 (
-    echo ERROR: Could not activate Anaconda environment.
+    echo Failed to activate Anaconda.
     pause
     exit /b 1
 )
 
-echo Checking Python version...
-python --version
+set "FRONTEND_ORIGINS=http://localhost:8000,http://127.0.0.1:8000,http://10.150.166.104:8000"
 
-echo Opening DeckTogether in your browser...
-start "" cmd /c "timeout /t 3 /nobreak >nul & start http://127.0.0.1:8000"
+echo ========================================
+echo DeckTogether Multiplayer Server
+echo ========================================
+echo Local: http://127.0.0.1:8000
+echo Multiplayer: http://10.150.166.104:8000
+echo ========================================
 
-echo Starting DeckTogether server...
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
 
 pause
