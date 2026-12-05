@@ -1,4 +1,4 @@
-import asyncio, os, secrets, time, json, sqlite3
+import asyncio, base64, os, secrets, time, json, sqlite3
 from pathlib import Path
 from dataclasses import dataclass, field
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
@@ -52,6 +52,12 @@ class Auth(BaseModel):
     token:str
 class Voice(Auth):
     event:int|None=None
+class AskJack(BaseModel):
+    message:str
+    playerName:str='Player'
+    gameKind:str|None=None
+    code:str|None=None
+    token:str|None=None
 
 
 def get_room(code):
@@ -80,7 +86,6 @@ async def broadcast(r):
 
 def save_events(r):
     if r.saved or not r.game or not r.game.finished: return
-    # One event row per timestamped sequence; optional Tiger Data/PostgreSQL.
     url=os.getenv('DATABASE_URL','')
     rows=[(r.code,e['seq'],e['timestamp'],r.kind,json.dumps(e)) for e in r.game.events]
     try:
@@ -110,7 +115,14 @@ def schedule_bots(r):
         r.bot_task=asyncio.create_task(bot_loop(r))
 
 @app.get('/api/health')
-def health(): return {'ok':True,'gemini':bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),'elevenlabs':bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),'tiger_data':bool(os.getenv('DATABASE_URL'))}
+def health():
+    return {
+        'ok': True,
+        'mastra': bool(os.getenv('MASTRA_URL', 'http://localhost:4111')),
+        'gemini': bool(os.getenv('GEMINI_API_KEY') and os.getenv('GEMINI_MODEL')),
+        'elevenlabs': bool(os.getenv('ELEVENLABS_API_KEY') and os.getenv('ELEVENLABS_VOICE_ID')),
+        'tiger_data': bool(os.getenv('DATABASE_URL')),
+    }
 
 @app.post('/api/create')
 async def create(req:Join):
@@ -205,20 +217,139 @@ async def report(req:Auth):
     r=get_room(req.code); i=seat_for(r,req.token)
     if not r.game or not r.game.finished: raise HTTPException(409,'Finish the game first')
     async with r.lock:
-        if i in r.reports:return r.reports[i]
+        if not r.saved:
+            await asyncio.to_thread(save_events,r)
+        if i in r.reports: return r.reports[i]
         text=base_report(r,i); source='Rule-based coach'
-        key=os.getenv('GEMINI_API_KEY'); model=os.getenv('GEMINI_MODEL'); g=r.game
-        if key and model:
-            prompt=('You are an educational card game coach. Give 3 short actionable paragraphs: observation, PBM connection, next-round experiment. Use only the supplied evidence; do not invent moves or infer personality, and distinguish game bluffing from real-life honesty. '
-                    +json.dumps(dict(game=g.kind,seat=i,metrics=g.metrics[i],points=g.points,tricks=g.tricks,winners=g.winners,events=g.events[-100:],baseline=text)))
+        key_decisions=[]; pbm_principles=[]; learning_goal=''; history_comparison=None; verified=False
+        g=r.game
+
+        mastra_url=os.getenv('MASTRA_URL','http://localhost:4111').rstrip('/')
+        mastra_ok=False
+        if mastra_url:
+            payload={
+                'inputData':{
+                    'roomCode':r.code,
+                    'gameKind':g.kind,
+                    'seat':i,
+                    'playerName':r.players[i].name if r.players[i] else f'Seat {i+1}',
+                    'metrics':g.metrics[i],
+                    'points':g.points,
+                    'tricks':g.tricks,
+                    'winners':g.winners,
+                    'baseline':text,
+                    'fallbackEvents':g.events[-100:],
+                }
+            }
             try:
-                async with httpx.AsyncClient(timeout=20) as c:
-                    res=await c.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',headers={'x-goog-api-key':key},json={'contents':[{'parts':[{'text':prompt}]}]}); res.raise_for_status()
-                    answer=' '.join(p['text'] for p in res.json()['candidates'][0]['content']['parts'] if 'text' in p and not p.get('thought'))
-                    if answer.strip():text=answer[:3500];source='Gemini'
-            except Exception as exc: print('Gemini fallback:',type(exc).__name__)
-        r.reports[i]=dict(text=text,source=source,metrics=g.metrics[i],won=i in g.winners,game=g.kind,room=r.code)
+                async with httpx.AsyncClient(timeout=65) as c:
+                    res=await c.post(f'{mastra_url}/api/workflows/postGameWorkflow/start-async',json=payload)
+                    res.raise_for_status()
+                    body=res.json()
+                    result=body.get('result',body)
+                    if result.get('text'):
+                        text=result['text'][:3500]
+                        key_decisions=result.get('keyDecisions',[])
+                        pbm_principles=result.get('pbmPrinciples',[])
+                        learning_goal=result.get('learningGoal','')
+                        history_comparison=result.get('historyComparison')
+                        verified=bool(result.get('verified',False))
+                        if learning_goal and learning_goal.lower() not in text.lower():
+                            text=f'{text}\n\nSaved Learning Goal: {learning_goal}'[:3500]
+                        parts=['Mastra (4 Agents)']
+                        if result.get('historySource')=='tiger_data' or result.get('goalSaved'): parts.append('Tiger Data')
+                        if result.get('usedGemini'): parts.append('Gemini' + (' Verified' if verified else ''))
+                        if result.get('audioGenerated') and result.get('audioBase64'):
+                            r.audio[('report',i)]=base64.b64decode(result['audioBase64'])
+                            parts.append('ElevenLabs')
+                        source=' → '.join(parts)
+                        mastra_ok=True
+            except Exception as exc:
+                print('Mastra fallback:',type(exc).__name__,exc)
+
+        if not mastra_ok:
+            key=os.getenv('GEMINI_API_KEY'); model=os.getenv('GEMINI_MODEL')
+            if key and model:
+                prompt=('You are an educational card game coach. Give 3 short actionable paragraphs: observation, PBM connection, next-round experiment. Use only the supplied evidence; do not invent moves or infer personality, and distinguish game bluffing from real-life honesty. '
+                        +json.dumps(dict(game=g.kind,seat=i,metrics=g.metrics[i],points=g.points,tricks=g.tricks,winners=g.winners,events=g.events[-100:],baseline=text)))
+                try:
+                    async with httpx.AsyncClient(timeout=20) as c:
+                        res=await c.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',headers={'x-goog-api-key':key},json={'contents':[{'parts':[{'text':prompt}]}]}); res.raise_for_status()
+                        answer=' '.join(p['text'] for p in res.json()['candidates'][0]['content']['parts'] if 'text' in p and not p.get('thought'))
+                        if answer.strip(): text=answer[:3500]; source='Gemini (direct fallback)'
+                except Exception as exc: print('Gemini fallback:',type(exc).__name__)
+
+        r.reports[i]=dict(
+            text=text,source=source,metrics=g.metrics[i],won=i in g.winners,game=g.kind,room=r.code,
+            keyDecisions=key_decisions,pbmPrinciples=pbm_principles,learningGoal=learning_goal,
+            historyComparison=history_comparison,verified=verified,
+        )
         return r.reports[i]
+
+@app.post('/api/ask-jack')
+async def ask_jack(req:AskJack):
+    msg=req.message.strip()[:800]
+    if not msg: raise HTTPException(400,'Message is required')
+    player_name=req.playerName.strip()[:40] or 'Player'
+
+    live_context=''
+    if req.code and req.token:
+        r=ROOMS.get(req.code.strip().upper())
+        if r and r.game:
+            try:
+                i=seat_for(r,req.token)
+                player_name=r.players[i].name if r.players[i] else player_name
+                live_context='\nLive game state: '+json.dumps(dict(game=r.kind,view=r.game.view(i)))[:1500]
+            except HTTPException:
+                pass
+
+    prompt=f'Player name: {player_name}\nSelected game: {req.gameKind or "any"}{live_context}\n\nQuestion: {msg}'
+    mastra_url=os.getenv('MASTRA_URL','http://localhost:4111').rstrip('/')
+
+    if mastra_url:
+        try:
+            async with httpx.AsyncClient(timeout=45) as c:
+                res=await c.post(
+                    f'{mastra_url}/api/agents/jackAssistantAgent/generate',
+                    json={'messages':[{'role':'user','content':prompt}],'maxSteps':5},
+                )
+                res.raise_for_status()
+                body=res.json()
+                reply=(body.get('text') or '').strip()
+                tools_used=[]
+                for tc in body.get('toolCalls',[]) or []:
+                    name=tc.get('toolName') or tc.get('name')
+                    if name and name not in tools_used: tools_used.append(name)
+                for step in body.get('steps',[]) or []:
+                    for tc in step.get('toolCalls',[]) or []:
+                        name=tc.get('toolName') or tc.get('name')
+                        if name and name not in tools_used: tools_used.append(name)
+                if reply:
+                    return dict(reply=reply[:3500],toolsUsed=tools_used,source='Mastra Ask Jack')
+        except Exception as exc:
+            print('Ask Jack Mastra fallback:',type(exc).__name__,exc)
+
+    key=os.getenv('GEMINI_API_KEY'); model=os.getenv('GEMINI_MODEL')
+    if key and model:
+        try:
+            async with httpx.AsyncClient(timeout=20) as c:
+                res=await c.post(
+                    f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
+                    headers={'x-goog-api-key':key},
+                    json={'contents':[{'parts':[{'text':'You are Jack, a friendly card-game and Principle-Based Management coach for Spades, Euchre, Hearts, and BS. '+prompt}]}]},
+                )
+                res.raise_for_status()
+                answer=' '.join(p['text'] for p in res.json()['candidates'][0]['content']['parts'] if 'text' in p and not p.get('thought'))
+                if answer.strip():
+                    return dict(reply=answer[:3500],toolsUsed=[],source='Gemini (direct fallback)')
+        except Exception as exc:
+            print('Ask Jack Gemini fallback:',type(exc).__name__)
+
+    return dict(
+        reply='I am Jack, your card-game coach! Start the Mastra server to unlock full Tiger Data history analysis, or ask about Spades, Euchre, Hearts, BS, or PBM.',
+        toolsUsed=[],
+        source='Rule-based fallback',
+    )
 
 @app.post('/api/voice')
 async def voice(req:Voice):

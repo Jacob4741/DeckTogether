@@ -1,0 +1,255 @@
+(() => {
+  const style = document.createElement('style');
+  style.textContent = `
+    #jack-fab {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 9999;
+      background: #1d5c3a;
+      color: #fff;
+      border: 1px solid #3ea36b;
+      border-radius: 999px;
+      padding: 12px 18px;
+      font: 600 14px/1 system-ui, sans-serif;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    #jack-fab:hover {
+      background: #247148;
+    }
+    #jack-panel {
+      position: fixed;
+      right: 20px;
+      bottom: 76px;
+      z-index: 9999;
+      width: min(380px, calc(100vw - 32px));
+      height: 500px;
+      background: #101e17;
+      color: #eef5f0;
+      border: 1px solid #2b4d3a;
+      border-radius: 14px;
+      display: none;
+      flex-direction: column;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+      font-family: system-ui, sans-serif;
+      overflow: hidden;
+    }
+    #jack-panel.open {
+      display: flex;
+    }
+    #jack-header {
+      padding: 12px 14px;
+      background: #162b20;
+      border-bottom: 1px solid #264534;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    #jack-header strong {
+      font-size: 15px;
+      display: block;
+    }
+    #jack-header span {
+      font-size: 11px;
+      color: #9ec5ae;
+    }
+    #jack-close {
+      background: transparent;
+      border: none;
+      color: #b9d7c5;
+      font-size: 18px;
+      cursor: pointer;
+    }
+    #jack-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 12px;
+      border-bottom: 1px solid #1f392b;
+      background: #12241b;
+    }
+    .jack-chip {
+      background: #1c392a;
+      color: #d6efe0;
+      border: 1px solid #2f5e45;
+      border-radius: 999px;
+      padding: 5px 10px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .jack-chip:hover {
+      background: #274f3a;
+    }
+    #jack-log {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .jack-msg {
+      padding: 9px 12px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.45;
+      white-space: pre-wrap;
+      max-width: 90%;
+    }
+    .jack-msg.user {
+      align-self: flex-end;
+      background: #255f40;
+      color: #fff;
+    }
+    .jack-msg.bot {
+      align-self: flex-start;
+      background: #1a2f24;
+      border: 1px solid #2a4938;
+    }
+    .jack-meta {
+      font-size: 10px;
+      color: #8db99f;
+      margin-top: 6px;
+    }
+    #jack-form {
+      display: flex;
+      gap: 8px;
+      padding: 10px;
+      border-top: 1px solid #264534;
+      background: #14261d;
+    }
+    #jack-input {
+      flex: 1;
+      background: #0d1812;
+      color: #eef5f0;
+      border: 1px solid #2d513e;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+    }
+    #jack-send {
+      background: #237449;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+  `;
+  document.head.appendChild(style);
+
+  const fab = document.createElement('button');
+  fab.id = 'jack-fab';
+  fab.textContent = 'Ask Jack';
+
+  const panel = document.createElement('div');
+  panel.id = 'jack-panel';
+  panel.innerHTML = `
+    <div id="jack-header">
+      <div><strong>Ask Jack</strong><span>Your personal Mastra card-game coach</span></div>
+      <button id="jack-close" aria-label="Close">&times;</button>
+    </div>
+    <div id="jack-chips">
+      <button class="jack-chip" type="button">Why do I keep losing at Spades?</button>
+      <button class="jack-chip" type="button">Teach me Euchre</button>
+      <button class="jack-chip" type="button">Analyze my progress</button>
+      <button class="jack-chip" type="button">Explain PBM</button>
+    </div>
+    <div id="jack-log"></div>
+    <form id="jack-form">
+      <input id="jack-input" type="text" placeholder="Ask Jack about strategy, rules, or progress..." autocomplete="off" />
+      <button id="jack-send" type="submit">Send</button>
+    </form>
+  `;
+
+  document.body.appendChild(fab);
+  document.body.appendChild(panel);
+
+  const log = panel.querySelector('#jack-log');
+  const input = panel.querySelector('#jack-input');
+  const form = panel.querySelector('#jack-form');
+
+  function addMessage(text, role, meta) {
+    const div = document.createElement('div');
+    div.className = `jack-msg ${role}`;
+    div.textContent = text;
+    if (meta) {
+      const m = document.createElement('div');
+      m.className = 'jack-meta';
+      m.textContent = meta;
+      div.appendChild(m);
+    }
+    log.appendChild(div);
+    log.scrollTop = log.scrollHeight;
+    return div;
+  }
+
+  addMessage(
+    'Hey! I am Jack, your personal card-game coach. Ask me to analyze your past games, explain rules, or connect moves to Principle-Based Management.',
+    'bot'
+  );
+
+  function detectPlayerContext() {
+    const nameInput = document.querySelector('#name, input[name="name"], input[placeholder*="name" i]');
+    const gameSelect = document.querySelector('#game, select[name="game"]');
+    return {
+      playerName: (nameInput && nameInput.value.trim()) || 'Player',
+      gameKind:
+        gameSelect && ['spades', 'hearts', 'euchre', 'cheat'].includes(gameSelect.value)
+          ? gameSelect.value
+          : null,
+    };
+  }
+
+  async function sendQuestion(question) {
+    const text = question.trim();
+    if (!text) return;
+    addMessage(text, 'user');
+    const pending = addMessage('Jack is checking your stats and coaching tools...', 'bot');
+    const ctx = detectPlayerContext();
+
+    try {
+      const res = await fetch('/api/ask-jack', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: text,
+          playerName: ctx.playerName,
+          gameKind: ctx.gameKind,
+        }),
+      });
+      const data = await res.json();
+      pending.remove();
+      const toolLabel =
+        data.toolsUsed && data.toolsUsed.length
+          ? `Tools used: ${data.toolsUsed.join(', ')} · ${data.source}`
+          : data.source || 'Ask Jack';
+      addMessage(data.reply || 'No response returned.', 'bot', toolLabel);
+    } catch {
+      pending.remove();
+      addMessage('Could not reach Jack right now. Make sure both servers are running.', 'bot');
+    }
+  }
+
+  fab.addEventListener('click', () => {
+    panel.classList.toggle('open');
+    if (panel.classList.contains('open')) input.focus();
+  });
+
+  panel.querySelector('#jack-close').addEventListener('click', () => {
+    panel.classList.remove('open');
+  });
+
+  panel.querySelectorAll('.jack-chip').forEach((btn) =>
+    btn.addEventListener('click', () => sendQuestion(btn.textContent))
+  );
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const q = input.value;
+    input.value = '';
+    sendQuestion(q);
+  });
+})();
