@@ -7,5 +7,6 @@ function node(t,s,c){const n=document.createElement(t);if(s!==undefined)n.textCo
 function card(c){return node('span',(c[0]==='T'?'10':c[0])+symbols[c[1]],'local-card'+('HD'.includes(c[1])?' red':''))}
 function button(t,fn){const b=node('button',t);b.onclick=fn;return b}
 function area(root,label,cards){const d=node('div',undefined,'local-hand');d.append(node('h3',label),...cards.map(card));root.append(d)}
-window.JACK_LOCAL_UTILS={ranks,suits,symbols,shuffle,deck,node,card,button,area};window.JACK_LOCAL_GAMES={};
+function lesson(root,step,total,text,expected,advance){const panel=node('section',undefined,'jack-local-lesson');panel.append(node('h3',`Tutorial · Step ${step} of ${total}`),node('p',text));const feedback=node('p','','error');panel.append(feedback);root.prepend(panel);const actions=[...root.querySelectorAll('button')];for(const b of actions){if(b===expected)b.classList.add('jack-highlight');else b.addEventListener('click',e=>{e.stopImmediatePropagation();e.preventDefault();feedback.textContent='Try the highlighted action first.'},{capture:true})}if(advance){const b=button('Continue',advance);b.classList.add('jack-highlight');panel.append(b)}return panel}
+window.JACK_LOCAL_UTILS={lesson,ranks,suits,symbols,shuffle,deck,node,card,button,area};window.JACK_LOCAL_GAMES={};
 })();

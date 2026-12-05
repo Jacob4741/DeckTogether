@@ -84,7 +84,7 @@ def build_achievement_router(get_room, seat_for):
     def context(req):
         room = get_room(req.code)
         seat = seat_for(room, req.token)
-        if not room.game or not room.game.finished:
+        if getattr(room,'tutorial',False) or not room.game or not room.game.finished:
             raise HTTPException(409, 'Finish your round first')
         # The original app uses one game per room. Include start time to distinguish new games.
         return room, seat, (room.code, room.game.events[0]['timestamp'], seat)
