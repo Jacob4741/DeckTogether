@@ -1,9 +1,27 @@
+
+# Private credentials
 .env
 .env.*
 !.env.example
+
+# Python
 __pycache__/
 .pytest_cache/
 *.py[cod]
-*.sqlite3
 .venv/
+venv/
+
+# Databases
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+
+# JavaScript and Mastra
+node_modules/
+.mastra/
+.vercel/
+dist/
+
+# Operating system
 .DS_Store
+Thumbs.db
