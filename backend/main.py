@@ -242,5 +242,9 @@ async def voice(req:Voice):
             res=await c.post(f'https://api.elevenlabs.io/v1/text-to-speech/{vid}',headers={'xi-api-key':key,'Accept':'audio/mpeg'},json={'text':text[:3500],'model_id':os.getenv('ELEVENLABS_MODEL','eleven_multilingual_v2')});res.raise_for_status()
     except Exception:raise HTTPException(502,'ElevenLabs request failed')
     r.audio[cache_key]=res.content;return Response(res.content,media_type='audio/mpeg')
+from .achievements import build_achievement_router
 
+app.include_router(
+    build_achievement_router(get_room, seat_for)
+)
 app.mount('/',StaticFiles(directory=ROOT/'frontend',html=True),name='frontend')

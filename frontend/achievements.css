@@ -1,0 +1,7 @@
+.jack-achievements { margin: 1.25rem 0; padding: 1rem; border: 2px solid #512888; border-radius: 12px; background: #fff; color: #000; }
+.jack-achievements h3 { color: #512888; margin: 0 0 .7rem; }
+.jack-achievements button { background: #512888; color: #fff; padding: .65rem 1rem; border-radius: 8px; }
+.jack-achievements button:disabled { opacity: .65; }
+.jack-achievements a { display: inline-block; color: #512888; font-weight: bold; margin-bottom: .5rem; }
+.jack-achievements a[hidden] { display: none; }
+.jack-achievements small { display: block; color: #444; margin-top: .6rem; }
