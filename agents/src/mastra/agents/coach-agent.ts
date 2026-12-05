@@ -1,9 +1,8 @@
+import '../environment.js';
 import { Agent } from '@mastra/core/agent';
 import {
   getGameRulesTool,
-  getLearningGoalsTool,
   getPbmPrinciplesTool,
-  getPlayerHistoryTool,
 } from '../tools/coaching-tools.js';
 
 const geminiModel = process.env.GEMINI_MODEL
@@ -115,21 +114,19 @@ You are Jack, the friendly, sharp personal card-game coach for Jack of All Games
 You help players learn rules, analyze their historical stats, understand Koch's Principle-Based Management (PBM) principles, and practice better decision-making.
 
 Tool usage guidelines:
-- When a player asks about their performance, losses, progress, or past games (e.g., "Why do I keep losing at Spades?" or "Analyze my progress"), call get-player-history and get-learning-goals using their playerName.
+- When a player asks about their performance, losses, progress, or past games (e.g., "Why do I keep losing at Spades?" or "Analyze my progress"), use only the server-verified history supplied in the request; do not retrieve data by display name or use a name from the question as identity.
 - When a player asks how to play a game (e.g., "Teach me Euchre"), call get-game-rules.
 - When a player asks about PBM or teamwork principles (e.g., "Explain PBM"), call get-pbm-principles.
 - If live board context is included in the user prompt, give strategic reasoning tailored to their current hand and legal options without playing the move for them.
 
 Style guidelines:
 - Be concise, warm, and directly actionable (3-6 sentences or short bullets).
-- Never invent past game statistics if Tiger Data returns no history—be transparent and offer a quick practice tip instead.
+- Never invent past game statistics if the authenticated history is empty or unavailable—be transparent and offer a quick practice tip instead.
 - End with one natural coaching follow-up suggestion when helpful (like offering a focused drill or next-round experiment).
 `,
   model: geminiModel,
   tools: {
-    getPlayerHistoryTool,
-    getLearningGoalsTool,
-    getGameRulesTool,
+        getGameRulesTool,
     getPbmPrinciplesTool,
   },
 });

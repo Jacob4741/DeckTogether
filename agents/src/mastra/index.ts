@@ -1,13 +1,4 @@
-import dotenv from 'dotenv';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
-
-if (!process.env.GOOGLE_GENERATIVE_AI_API_KEY && process.env.GEMINI_API_KEY) {
-  process.env.GOOGLE_GENERATIVE_AI_API_KEY = process.env.GEMINI_API_KEY;
-}
+import './environment.js';
 
 import { Mastra } from '@mastra/core/mastra';
 import {
@@ -20,6 +11,7 @@ import {
 import { postGameWorkflow } from './workflows/post-game-workflow.js';
 
 export const mastra = new Mastra({
+  server: { host: process.env.HOST || '127.0.0.1', port: Number(process.env.PORT || 4111) },
   agents: {
     gameplayAnalystAgent,
     pbmCoachAgent,

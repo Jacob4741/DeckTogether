@@ -258,6 +258,11 @@ async def report(req:Auth):
             'playerName':r.players[i].name if getattr(r.players[i],'account_id',None) else f'Seat {i+1}',
             'metrics':g.metrics[i],'points':g.points,'tricks':g.tricks,'winners':g.winners,
             'baseline':text,'fallbackEvents':g.events[-100:]}}
+        # Mastra consumes the same account-scoped history as the Python coach.
+        payload['inputData']['authenticatedHistory'] = dict(_jack_history_context,
+            source='tiger_data' if os.getenv('DATABASE_URL') else 'sqlite')
+        if getattr(r.players[i], 'account_id', None):
+            payload['inputData']['accountKey'] = r.players[i].coach_profile_hash
         _jack_history.augment(payload,_jack_history_context)
         result=await _jack_bridge.workflow(payload)
         mastra_answer=None
