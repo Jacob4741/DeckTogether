@@ -34,7 +34,8 @@ def summary(g, seat):
            for h in hands]
     total=sum(h['tricks'] for h in own)
     total_bid=sum(h['bid'] or 0 for h in own) if g.kind=='spades' else None
-    return dict(out, schema_version=2, format=getattr(g,'match_format','full'), hands_completed=len(own),
+    from .learning import samples
+    return dict(out, learning_samples=samples(g,seat) if g.finished else {}, schema_version=2, format=getattr(g,'match_format','full'), hands_completed=len(own),
                 total_tricks=total, tricks=total, total_bid=total_bid, bid=total_bid,
                 last_hand_tricks=g.tricks[seat], last_hand_bid=g.bids[seat],
                 hand_summaries=own)
