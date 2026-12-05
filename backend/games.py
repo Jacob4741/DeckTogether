@@ -164,4 +164,4 @@ class Game:
                     table=self.table, last_trick=self.last_trick, bids=self.bids, tricks=self.tricks, points=self.points,
                     trump=self.trump, finished=self.finished,winners=self.winners,actions=self.legal_actions(seat),
                     claim_rank=RANKS[self.claim_index],pile_count=len(self.pile),
-                    events=self.events[-12:], metrics=self.metrics[seat] if self.finished else None)
+                    events=self.events[-400:], metrics=self.metrics[seat] if self.finished else None)

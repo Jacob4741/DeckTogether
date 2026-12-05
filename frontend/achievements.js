@@ -11,6 +11,7 @@
   const note = document.createElement('small'); note.textContent = 'Optional public Solana Devnet record. No name, room code, or chat is published. Test network only.';
   box.append(title,badges,button,status,link,note); panel.append(box);
   let generation=0;
+  const receiptKey=()=>{const id=sessionStorage.getItem('jackAccountId');return id?'jackReceipts:'+id:'jackReceipts'};
   const session = () => JSON.parse(sessionStorage.getItem('deckSession') || 'null');
   const base = () => (window.DECK_API || '').replace(/\/$/,'');
   async function call(path, auth) {
@@ -26,7 +27,7 @@
     link.textContent='View transaction on Solana Explorer ↗';link.hidden=false;
     button.disabled=r.status!=='pending';button.textContent=r.status==='pending'?'Check transaction status':'Certificate requested';
     if(verified) {
-      try {const saved=JSON.parse(localStorage.getItem('jackReceipts')||'[]');if(!saved.some(x=>x.signature===r.signature))localStorage.setItem('jackReceipts',JSON.stringify([r,...saved].slice(0,100)));} catch{}
+      try {const saved=JSON.parse(localStorage.getItem(receiptKey())||'[]');if(!saved.some(x=>x.signature===r.signature))localStorage.setItem(receiptKey(),JSON.stringify([r,...saved].slice(0,100)));} catch{}
     }
   }
   async function preview() {
@@ -38,5 +39,5 @@
   new MutationObserver(()=>{if(!panel.hidden)preview();else generation++;}).observe(panel,{attributes:true,attributeFilter:['hidden']});
   if(!panel.hidden)preview();
   const dashboard=document.getElementById('dashboard');
-  if(dashboard){const history=document.createElement('section');history.className='jack-achievements';dashboard.append(history);const render=()=>{history.replaceChildren();const h=document.createElement('h3');h.textContent='Verified achievements';history.append(h);try{for(const r of JSON.parse(localStorage.getItem('jackReceipts')||'[]')){const p=document.createElement('p');p.textContent=r.badges.join(' • ')+' — ';const a=document.createElement('a');a.href='https://explorer.solana.com/tx/'+encodeURIComponent(r.signature)+'?cluster=devnet';a.textContent='Verify receipt ↗';a.target='_blank';a.rel='noopener noreferrer';p.append(a);history.append(p);}}catch{}};new MutationObserver(()=>{if(!dashboard.hidden)render();}).observe(dashboard,{attributes:true,attributeFilter:['hidden']});}
+  if(dashboard){const history=document.createElement('section');history.className='jack-achievements';dashboard.append(history);const render=()=>{history.replaceChildren();const h=document.createElement('h3');h.textContent='Verified achievements';history.append(h);try{for(const r of JSON.parse(localStorage.getItem(receiptKey())||'[]')){const p=document.createElement('p');p.textContent=r.badges.join(' • ')+' — ';const a=document.createElement('a');a.href='https://explorer.solana.com/tx/'+encodeURIComponent(r.signature)+'?cluster=devnet';a.textContent='Verify receipt ↗';a.target='_blank';a.rel='noopener noreferrer';p.append(a);history.append(p);}}catch{}};new MutationObserver(()=>{if(!dashboard.hidden)render();}).observe(dashboard,{attributes:true,attributeFilter:['hidden']});}
 })();
