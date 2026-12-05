@@ -1,220 +1,34 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod';
 import pg from 'pg';
-
-const { Pool } = pg;
-
-export interface PlayerSessionRow {
-  room: string;
-  seat: number;
-  player_name: string;
-  game: string;
-  won: boolean;
-  points: number;
-  tricks: number;
-  metrics: {
-    plays: number;
-    partner_already_winning: number;
-    overtakes_partner: number;
-    challenges: number;
-    successful_challenges: number;
-    truthful_plays: number;
-    bluffs: number;
-  };
-  recorded_at: number;
+let pool: pg.Pool | undefined;
+function getPool() {
+  if (!process.env.DATABASE_URL) return undefined;
+  return pool ??= new pg.Pool({ connectionString: process.env.DATABASE_URL, connectionTimeoutMillis: 4000, statement_timeout: 5000, max: 4 });
 }
-
-export interface LearningGoalRow {
-  id: number;
-  player_name: string;
-  game: string;
-  goal: string;
-  pbm_principle: string;
-  room: string;
-  created_at: number;
+async function goalTable() {
+  const db = getPool();
+  if (!db) return undefined;
+  await db.query(`CREATE TABLE IF NOT EXISTS jack_mastra_goals (profile_hash TEXT NOT NULL, game TEXT NOT NULL, room TEXT NOT NULL, goal TEXT NOT NULL, pbm_principle TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, PRIMARY KEY(profile_hash, game, room))`);
+  return db;
 }
-
-let sharedPool: pg.Pool | null = null;
-let tablesReady = false;
-
-export function getPool(): pg.Pool | null {
-  const dbUrl = process.env.DATABASE_URL;
-  if (!dbUrl) return null;
-  if (!sharedPool) {
-    sharedPool = new Pool({
-      connectionString: dbUrl,
-      connectionTimeoutMillis: 4000,
-    });
-  }
-  return sharedPool;
-}
-
-export async function ensureCoachingTables(): Promise<pg.Pool | null> {
-  const pool = getPool();
-  if (!pool) return null;
-  if (tablesReady) return pool;
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS player_sessions (
-      room TEXT NOT NULL,
-      seat INTEGER NOT NULL,
-      player_name TEXT NOT NULL,
-      game TEXT NOT NULL,
-      won BOOLEAN NOT NULL,
-      points INTEGER NOT NULL,
-      tricks INTEGER NOT NULL,
-      metrics JSONB NOT NULL,
-      recorded_at DOUBLE PRECISION NOT NULL,
-      PRIMARY KEY (room, seat)
-    )
-  `);
-
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS player_learning_goals (
-      id SERIAL PRIMARY KEY,
-      player_name TEXT NOT NULL,
-      game TEXT NOT NULL,
-      goal TEXT NOT NULL,
-      pbm_principle TEXT NOT NULL,
-      room TEXT NOT NULL,
-      created_at DOUBLE PRECISION NOT NULL
-    )
-  `);
-
-  tablesReady = true;
-  return pool;
-}
-
-export async function fetchPlayerHistory(
-  playerName: string,
-  gameKind?: string,
-  excludeRoom?: string,
-  limit = 5
-): Promise<PlayerSessionRow[]> {
+export async function fetchAccountGoals(key: string | undefined, game: string, room: string) {
+  if (!key || !/^[a-f0-9]{64}$/.test(key)) return [];
   try {
-    const pool = await ensureCoachingTables();
-    if (!pool) return [];
-
-    const conditions = ['LOWER(player_name) = LOWER($1)'];
-    const params: unknown[] = [playerName.trim() || 'Player'];
-
-    if (gameKind) {
-      params.push(gameKind);
-      conditions.push(`game = $${params.length}`);
-    }
-    if (excludeRoom) {
-      params.push(excludeRoom);
-      conditions.push(`room <> $${params.length}`);
-    }
-    params.push(limit);
-
-    const res = await pool.query(
-      `SELECT room, seat, player_name, game, won, points, tricks, metrics, recorded_at
-       FROM player_sessions
-       WHERE ${conditions.join(' AND ')}
-       ORDER BY recorded_at DESC
-       LIMIT $${params.length}`,
-      params
-    );
-
-    return res.rows.map((row) => ({
-      ...row,
-      metrics: typeof row.metrics === 'string' ? JSON.parse(row.metrics) : row.metrics,
-    }));
-  } catch (err) {
-    console.warn('Tiger Data player_sessions read failed:', err);
-    return [];
-  }
+    const db = await goalTable();
+    if (!db) return [];
+    const result = await db.query('SELECT game, goal, pbm_principle FROM jack_mastra_goals WHERE profile_hash=$1 AND game=$2 AND room<>$3 ORDER BY created_at DESC LIMIT 3', [key,game,room]);
+    return result.rows.map(r => ({game: String(r.game), goal: String(r.goal), pbmPrinciple: String(r.pbm_principle)}));
+  } catch { console.warn('Mastra account goal retrieval failed'); return []; }
 }
-
-export async function fetchLearningGoals(
-  playerName: string,
-  gameKind?: string,
-  limit = 5
-): Promise<LearningGoalRow[]> {
+export async function saveAccountGoal(key: string | undefined, game: string, room: string, goal: string, principle: string) {
+  if (!key || !/^[a-f0-9]{64}$/.test(key) || !goal.trim()) return false;
   try {
-    const pool = await ensureCoachingTables();
-    if (!pool) return [];
-
-    const conditions = ['LOWER(player_name) = LOWER($1)'];
-    const params: unknown[] = [playerName.trim() || 'Player'];
-
-    if (gameKind) {
-      params.push(gameKind);
-      conditions.push(`game = $${params.length}`);
-    }
-    params.push(limit);
-
-    const res = await pool.query(
-      `SELECT id, player_name, game, goal, pbm_principle, room, created_at
-       FROM player_learning_goals
-       WHERE ${conditions.join(' AND ')}
-       ORDER BY created_at DESC
-       LIMIT $${params.length}`,
-      params
-    );
-
-    return res.rows as LearningGoalRow[];
-  } catch (err) {
-    console.warn('Tiger Data player_learning_goals read failed:', err);
-    return [];
-  }
-}
-
-export async function saveSessionAndGoal(data: {
-  room: string;
-  seat: number;
-  playerName: string;
-  game: string;
-  won: boolean;
-  points: number;
-  tricks: number;
-  metrics: PlayerSessionRow['metrics'];
-  goal: string;
-  pbmPrinciple: string;
-}): Promise<boolean> {
-  try {
-    const pool = await ensureCoachingTables();
-    if (!pool) return false;
-    const now = Date.now() / 1000;
-
-    await pool.query(
-      `INSERT INTO player_sessions (room, seat, player_name, game, won, points, tricks, metrics, recorded_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
-       ON CONFLICT (room, seat) DO NOTHING`,
-      [
-        data.room,
-        data.seat,
-        data.playerName.trim() || 'Player',
-        data.game,
-        data.won,
-        data.points,
-        data.tricks,
-        JSON.stringify(data.metrics),
-        now,
-      ]
-    );
-
-    if (data.goal.trim()) {
-      await pool.query(
-        `INSERT INTO player_learning_goals (player_name, game, goal, pbm_principle, room, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [
-          data.playerName.trim() || 'Player',
-          data.game,
-          data.goal.trim().slice(0, 500),
-          data.pbmPrinciple.trim().slice(0, 120) || 'Continuous Improvement',
-          data.room,
-          now,
-        ]
-      );
-    }
-
+    const db = await goalTable();
+    if (!db) return false;
+    await db.query('INSERT INTO jack_mastra_goals VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING', [key,game,room,goal.slice(0,500),principle.slice(0,120),Date.now()/1000]);
     return true;
-  } catch (err) {
-    console.warn('Tiger Data session/goal save failed:', err);
-    return false;
-  }
+  } catch { console.warn('Mastra account goal save failed'); return false; }
 }
 
 const GAME_RULES: Record<string, { overview: string; coreRules: string[]; starterTips: string[] }> = {
@@ -296,76 +110,6 @@ const PBM_PRINCIPLES = [
     cardGameApplication: 'Reviewing one key turn after a round and picking a single concrete tactic to test in the next game.',
   },
 ];
-
-export const getPlayerHistoryTool = createTool({
-  id: 'get-player-history',
-  description:
-    'Retrieve a player’s historical game statistics from Tiger Data (wins, tricks, points, partner overtakes, BS challenges) to analyze progress over time.',
-  inputSchema: z.object({
-    playerName: z.string().describe('The player name to search for'),
-    gameKind: z
-      .enum(['spades', 'hearts', 'euchre', 'cheat'])
-      .optional()
-      .describe('Optional filter for a specific card game'),
-    limit: z.number().int().min(1).max(10).optional().describe('Number of recent games to fetch'),
-  }),
-  execute: async ({ playerName, gameKind, limit }) => {
-    const sessions = await fetchPlayerHistory(playerName, gameKind, undefined, limit ?? 5);
-    if (sessions.length === 0) {
-      return {
-        found: false,
-        message: `No prior completed games found in Tiger Data for ${playerName}${gameKind ? ` in ${gameKind}` : ''}.`,
-        sessions: [],
-      };
-    }
-
-    const wins = sessions.filter((s) => s.won).length;
-    const totalOvertakes = sessions.reduce((acc, s) => acc + (s.metrics?.overtakes_partner ?? 0), 0);
-    const totalPartnerWinning = sessions.reduce(
-      (acc, s) => acc + (s.metrics?.partner_already_winning ?? 0),
-      0
-    );
-
-    return {
-      found: true,
-      gamesAnalyzed: sessions.length,
-      wins,
-      winRate: Math.round((wins / sessions.length) * 100),
-      totalOvertakes,
-      totalPartnerWinning,
-      sessions: sessions.map((s) => ({
-        room: s.room,
-        game: s.game,
-        won: s.won,
-        tricks: s.tricks,
-        points: s.points,
-        metrics: s.metrics,
-      })),
-    };
-  },
-});
-
-export const getLearningGoalsTool = createTool({
-  id: 'get-learning-goals',
-  description:
-    'Retrieve a player’s saved personalized learning goals and PBM focus areas from previous games stored in Tiger Data.',
-  inputSchema: z.object({
-    playerName: z.string().describe('The player name whose goals to retrieve'),
-    gameKind: z.enum(['spades', 'hearts', 'euchre', 'cheat']).optional(),
-  }),
-  execute: async ({ playerName, gameKind }) => {
-    const goals = await fetchLearningGoals(playerName, gameKind, 5);
-    return {
-      found: goals.length > 0,
-      goals: goals.map((g) => ({
-        game: g.game,
-        goal: g.goal,
-        pbmPrinciple: g.pbm_principle,
-        room: g.room,
-      })),
-    };
-  },
-});
 
 export const getGameRulesTool = createTool({
   id: 'get-game-rules',

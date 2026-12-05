@@ -1,10 +1,8 @@
 import { createWorkflow, createStep } from '@mastra/core/workflows';
 import { z } from 'zod';
 import {
-  ensureCoachingTables,
-  fetchLearningGoals,
-  fetchPlayerHistory,
-  saveSessionAndGoal,
+  fetchAccountGoals,
+  saveAccountGoal,
 } from '../tools/coaching-tools.js';
 
 function parseJsonObject<T>(raw: string): T {
@@ -48,6 +46,12 @@ const WorkflowInputSchema = z.object({
   winners: z.array(z.number()),
   baseline: z.string(),
   fallbackEvents: z.array(GameEventSchema).optional(),
+  accountKey: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  authenticatedHistory: z.object({
+    status: z.string(), same_game_rounds: z.number(), same_game_wins: z.number(),
+    recent_rounds: z.array(z.object({won:z.boolean(), points:z.number(), tricks:z.number(), metrics:MetricsSchema.partial(), date:z.string().optional()})),
+    source: z.enum(['tiger_data','sqlite']).optional(),
+  }).optional(),
 });
 
 const KeyDecisionSchema = z.object({
@@ -139,39 +143,18 @@ const retrieveHistoryStep = createStep({
   inputSchema: WorkflowInputSchema,
   outputSchema: Step1OutputSchema,
   execute: async ({ inputData }) => {
-    let events = inputData.fallbackEvents ?? [];
-    let historySource: 'tiger_data' | 'fallback' = 'fallback';
-
-    try {
-      const pool = await ensureCoachingTables();
-      if (pool) {
-        const res = await pool.query(
-          `SELECT payload FROM game_events WHERE room = $1 ORDER BY seq ASC`,
-          [inputData.roomCode]
-        );
-        if (res.rows.length > 0) {
-          events = res.rows.map((row: { payload: string | Record<string, unknown> }) =>
-            typeof row.payload === 'string' ? JSON.parse(row.payload) : row.payload
-          );
-          historySource = 'tiger_data';
-        }
-      }
-    } catch (err) {
-      console.warn('Tiger Data game_events read failed:', err);
-    }
-
-    const [priorSessions, priorGoalRows] = await Promise.all([
-      fetchPlayerHistory(inputData.playerName, inputData.gameKind, inputData.roomCode, 5),
-      fetchLearningGoals(inputData.playerName, inputData.gameKind, 3),
-    ]);
-
-    const prev = priorSessions[0] ?? null;
+    // Python is authoritative for authenticated completed-round history. Never query by player name.
+    const events = inputData.fallbackEvents ?? [];
+    const history = inputData.authenticatedHistory;
+    const historySource: 'tiger_data' | 'fallback' = history?.status === 'available' && history.source === 'tiger_data' ? 'tiger_data' : 'fallback';
+    const prev = history?.status === 'available' ? history.recent_rounds[0] ?? null : null;
+    const priorGoals = await fetchAccountGoals(inputData.accountKey, inputData.gameKind, inputData.roomCode);
     const won = inputData.winners.includes(inputData.seat);
     const historyComparison: z.infer<typeof HistoryComparisonSchema> = {
-      priorGamesCount: priorSessions.length,
+      priorGamesCount: history?.status === 'available' ? history.same_game_rounds : 0,
       previousGame: prev
         ? {
-            room: prev.room,
+            room: prev.date ?? 'Previous round',
             won: prev.won,
             tricks: prev.tricks,
             points: prev.points,
@@ -280,11 +263,7 @@ const retrieveHistoryStep = createStep({
       historySource,
       keyDecisions: selectedDecisions,
       historyComparison,
-      priorGoals: priorGoalRows.map((g) => ({
-        game: g.game,
-        goal: g.goal,
-        pbmPrinciple: g.pbm_principle,
-      })),
+      priorGoals,
     };
   },
 });
@@ -306,6 +285,7 @@ const analyzeGameplayStep = createStep({
         winners: inputData.winners,
         metrics: inputData.metrics,
         historyComparison: inputData.historyComparison,
+        authenticatedHistory: inputData.authenticatedHistory,
         keyDecisions: inputData.keyDecisions,
         recentEvents: inputData.events.slice(-40),
       },
@@ -331,7 +311,7 @@ const analyzeGameplayStep = createStep({
           parsed.trendVsPrevious ||
           (inputData.historyComparison.previousGame
             ? 'Compared this round against your prior recorded game.'
-            : 'This round establishes your baseline statistics in Tiger Data.'),
+            : (inputData.authenticatedHistory?.status === 'available' ? 'This round establishes your recorded baseline.' : 'Prior-round history is unavailable.')),
         successfulStrategies: Array.isArray(parsed.successfulStrategies)
           ? parsed.successfulStrategies
           : [],
@@ -434,6 +414,7 @@ const learningCoachStep = createStep({
         playerName: inputData.playerName,
         game: inputData.gameKind,
         historyComparison: inputData.historyComparison,
+        authenticatedHistory: inputData.authenticatedHistory,
         priorGoals: inputData.priorGoals,
         gameplaySummary: inputData.gameplaySummary,
         mistakesOrRisks: inputData.mistakesOrRisks,
@@ -500,6 +481,7 @@ const verifyAndSaveStep = createStep({
           rawTricks: inputData.tricks,
           rawWinners: inputData.winners,
           historyComparison: inputData.historyComparison,
+        authenticatedHistory: inputData.authenticatedHistory,
           rawEvents: inputData.events.slice(-40),
           draftCoaching: {
             gameplaySummary: inputData.gameplaySummary,
@@ -532,7 +514,7 @@ const verifyAndSaveStep = createStep({
         pbmConnection = parsed.pbmConnection || pbmConnection;
         nextRoundExperiment = parsed.nextRoundExperiment || nextRoundExperiment;
         learningGoal = parsed.learningGoal || learningGoal;
-        verified = parsed.verified !== false;
+        verified = parsed.verified === true;
         reviewNotes = parsed.reviewNotes || 'Verified against recorded round events.';
         spokenScript = (parsed.spokenScript || `${observation} ${nextRoundExperiment}`).slice(0, 1400);
       } catch (err) {
@@ -546,18 +528,7 @@ const verifyAndSaveStep = createStep({
       .join('\n\n')
       .slice(0, 3500);
 
-    const goalSaved = await saveSessionAndGoal({
-      room: inputData.roomCode,
-      seat: inputData.seat,
-      playerName: inputData.playerName,
-      game: inputData.gameKind,
-      won: inputData.winners.includes(inputData.seat),
-      points: inputData.points[inputData.seat] ?? 0,
-      tricks: inputData.tricks[inputData.seat] ?? 0,
-      metrics: inputData.metrics,
-      goal: learningGoal,
-      pbmPrinciple: inputData.pbmPrinciples[0] ?? 'Continuous Improvement',
-    });
+    const goalSaved = await saveAccountGoal(inputData.accountKey, inputData.gameKind, inputData.roomCode, learningGoal, inputData.pbmPrinciples[0] ?? 'Continuous Improvement');
 
     return {
       text: text || inputData.baseline,
