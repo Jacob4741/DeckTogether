@@ -1,4 +1,14 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DeckTogether — Play better together</title><link rel="stylesheet" href="style.css"><script src="config.js" defer></script><script src="app.js" defer></script></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Jack Of All Games — A full deck of possibilities</title><link rel="stylesheet" href="style.css"><script src="config.js" defer></script><script src="app.js" defer></script><!-- JACK UI START -->
+<link rel="icon" href="jack-ui/crest.webp">
+<link rel="stylesheet" href="jack-ui/shell.css">
+<script src="jack-ui/catalog.js" defer></script>
+<script src="jack-ui/games/local.js" defer></script>
+<script src="jack-ui/games/blackjack.js" defer></script>
+<script src="jack-ui/games/war.js" defer></script>
+<script src="jack-ui/games/memory.js" defer></script>
+<script src="jack-ui/shell.js" defer></script>
+<!-- JACK UI END -->
+</head><body>
 <header><a class="brand" href="./"><span>♠</span> DeckTogether</a><div class="tag">PLAY BETTER TOGETHER</div><button id="dashboardBtn" class="secondary">My progress</button><link rel="stylesheet" href="achievements.css"><script src="achievements.js" defer></script></header>
 <main><section id="home"><div class="hero"><p class="eyebrow">THE SOCIAL CARD CLUB</p><h1>Good games.<br><em>Better teammates.</em></h1><p>Play classic card games with friends or bots, then reflect on your decisions with a personalized coach.</p></div>
 <div id="games" class="game-grid"></div><div class="panel setup"><h2>Find your table</h2><label>Display name<input id="name" maxlength="25" placeholder="Player"></label><label>Bot difficulty<select id="difficulty"><option value="easy">Easy — random legal moves</option><option value="medium" selected>Medium — basic strategy</option><option value="hard">Hard — more selective strategy</option></select></label><div class="actions"><button id="create">Create private room</button><button id="solo" class="secondary">Play with bots</button><button id="match" class="secondary">Public matchmaking</button></div><div class="join"><input id="code" placeholder="6-character room code" maxlength="6" aria-label="Room code"><button id="join">Join room</button></div><p id="homeError" class="error" role="alert"></p></div></section>
