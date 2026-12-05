@@ -1,0 +1,167 @@
+"""Server-authoritative game rules. All moves must be in legal_actions(seat)."""
+import random, time
+from collections import Counter
+
+SUITS = 'SHDC'
+RANKS = '23456789TJQKA'
+GAMES = {'spades': 'Spades', 'hearts': 'Hearts', 'euchre': 'Euchre', 'cheat': 'BS (Cheat)'}
+LESSONS = {'spades': 'Teamwork and planning', 'hearts': 'Risk awareness and adaptability',
+           'euchre': 'Cooperation and calculated risk', 'cheat': 'Evaluating claims and communication'}
+
+def deck(euchre=False):
+    return [r+s for s in SUITS for r in ('9TJQKA' if euchre else RANKS)]
+
+def value(card): return RANKS.index(card[0])
+def color(suit): return 'red' if suit in 'HD' else 'black'
+
+class Game:
+    def __init__(self, kind, rng=None):
+        if kind not in GAMES: raise ValueError('Unknown game')
+        self.kind = kind
+        self.rng = rng or random.Random()
+        self.hands = [[], [], [], []]
+        cards = deck(kind == 'euchre'); self.rng.shuffle(cards)
+        n = 5 if kind == 'euchre' else 13
+        for i in range(4): self.hands[i] = sorted(cards[i*n:(i+1)*n], key=lambda c:(SUITS.index(c[1]),value(c)))
+        self.turn = 0; self.phase = 'bid' if kind == 'spades' else 'trump' if kind == 'euchre' else 'play'
+        self.trump = 'S' if kind == 'spades' else None
+        self.bids = [None]*4; self.tricks = [0]*4; self.points = [0]*4
+        self.table = []; self.last_trick = []; self.events = []; self.winners = []; self.finished = False
+        self.broken = False; self.pile = []; self.claim_index = 0; self.last_claim = None; self.maker = None
+        self.metrics = [dict(plays=0, partner_already_winning=0, overtakes_partner=0, challenges=0, successful_challenges=0, truthful_plays=0, bluffs=0) for _ in range(4)]
+        if kind == 'hearts': self.turn = next(i for i,h in enumerate(self.hands) if '2C' in h)
+        self.note('Game started.', 'start')
+
+    def note(self, text, kind='event', **data):
+        self.events.append(dict(seq=len(self.events)+1, text=text, kind=kind, timestamp=time.time(), **data))
+
+    def effective_suit(self, c):
+        if self.kind == 'euchre' and self.trump and c[0]=='J' and color(c[1])==color(self.trump): return self.trump
+        return c[1]
+
+    def strength(self, c, led):
+        s = self.effective_suit(c)
+        if self.kind == 'euchre' and s == self.trump and c[0]=='J': return 100 + (c[1]==self.trump)
+        return (60 if self.trump and s == self.trump else 30 if s==led else 0)+value(c)
+
+    def trick_winner(self, table=None):
+        table = self.table if table is None else table
+        led = self.effective_suit(table[0][1])
+        return max(table, key=lambda p:self.strength(p[1],led))[0]
+
+    def legal_actions(self, seat):
+        if self.finished or seat!=self.turn: return []
+        h = self.hands[seat]
+        if self.phase == 'bid': return [{'type':'bid','value':n} for n in range(1,14)]
+        if self.phase == 'trump': return [{'type':'trump','suit':s} for s in SUITS]
+        if self.kind == 'cheat':
+            actions = [{'type':'challenge'}] if self.last_claim else []
+            if self.last_claim and not self.hands[self.last_claim['seat']]: return actions + [{'type':'accept'}]
+            return actions + [{'type':'play','card':c} for c in h]
+        allowed = h[:]
+        if self.table:
+            led = self.effective_suit(self.table[0][1]); follow = [c for c in h if self.effective_suit(c)==led]
+            if follow: allowed = follow
+        elif self.kind == 'spades' and not self.broken:
+            allowed = [c for c in h if c[1]!='S'] or h[:]
+        elif self.kind == 'hearts':
+            if not sum(self.tricks): return [{'type':'play','card':'2C'}]
+            if not self.broken: allowed = [c for c in h if c[1]!='H'] or h[:]
+        if self.kind=='hearts' and not sum(self.tricks):
+            allowed = [c for c in allowed if c[1]!='H' and c!='QS'] or allowed
+        return [{'type':'play','card':c} for c in allowed]
+
+    def act(self, seat, action):
+        if action not in self.legal_actions(seat): raise ValueError('That move is not legal right now.')
+        typ=action['type']; who=f'Seat {seat+1}'
+        if typ=='bid':
+            self.bids[seat]=action['value']; self.note(f'{who} bids {action["value"]}.','bid',seat=seat,bid=action['value'])
+            self.turn=(seat+1)%4
+            if all(b is not None for b in self.bids): self.phase='play'
+            return
+        if typ=='trump':
+            self.trump=action['suit']; self.maker=seat; self.phase='play'
+            self.note(f'{who} calls {self.trump} as trump.','trump',seat=seat,suit=self.trump); return
+        if self.kind=='cheat': return self.cheat_act(seat,action)
+        c=action['card']; self.hands[seat].remove(c); self.metrics[seat]['plays']+=1
+        if self.kind in ('spades','euchre') and self.table and self.trick_winner()==(seat+2)%4:
+            self.metrics[seat]['partner_already_winning']+=1
+            if self.trick_winner(self.table+[(seat,c)])==seat: self.metrics[seat]['overtakes_partner']+=1
+        self.table.append((seat,c)); self.note(f'{who} plays {c}.','play',seat=seat,card=c)
+        if self.kind=='spades' and c[1]=='S' or self.kind=='hearts' and c[1]=='H': self.broken=True
+        self.turn=(seat+1)%4
+        if len(self.table)==4:
+            winner=self.trick_winner(); self.tricks[winner]+=1; self.turn=winner
+            if self.kind=='hearts': self.points[winner]+=sum((c[1]=='H')+13*(c=='QS') for _,c in self.table)
+            self.last_trick=self.table[:]; self.table=[]
+            self.note(f'Seat {winner+1} wins the trick.','trick',seat=winner)
+            if not any(self.hands): self.finish()
+
+    def cheat_act(self, seat, a):
+        if a['type']=='challenge':
+            claim=self.last_claim; target=claim['seat']; truth=claim['truth']; loser=seat if truth else target
+            self.metrics[seat]['challenges']+=1; self.metrics[seat]['successful_challenges']+=int(not truth)
+            self.hands[loser].extend(self.pile); self.pile=[]; self.last_claim=None
+            self.note(f'Seat {seat+1} challenges. Seat {target+1} played {claim["card"]}; seat {loser+1} takes the pile.','challenge',seat=seat,target=target,success=not truth,card=claim['card'])
+            if truth and not self.hands[target]: self.finish([target]); return
+            self.turn=seat; return
+        if a['type']=='accept': self.finish([self.last_claim['seat']]); return
+        c=a['card']; rank=RANKS[self.claim_index]; truth=c[0]==rank
+        self.hands[seat].remove(c); self.pile.append(c); self.last_claim=dict(seat=seat,card=c,rank=rank,truth=truth)
+        self.metrics[seat]['plays']+=1; self.metrics[seat]['truthful_plays' if truth else 'bluffs']+=1
+        self.note(f'Seat {seat+1} claims one {rank}.','claim',seat=seat,rank=rank)
+        self.claim_index=(self.claim_index+1)%13; self.turn=(seat+1)%4
+
+    def finish(self, winners=None):
+        if self.kind=='spades':
+            for a,b in [(0,2),(1,3)]:
+                bid=self.bids[a]+self.bids[b]; won=self.tricks[a]+self.tricks[b]
+                self.points[a]=self.points[b]=10*bid+won-bid if won>=bid else -10*bid
+        elif self.kind=='euchre':
+            a=self.maker; b=(a+2)%4; n=self.tricks[a]+self.tricks[b]
+            self.points[a]=self.points[b]=2 if n==5 else 1 if n>=3 else 0
+            self.points[(a+1)%4]=self.points[(a+3)%4]=2 if n<3 else 0
+        elif self.kind=='hearts' and 26 in self.points:
+            self.points=[0 if p==26 else 26 for p in self.points]
+        if winners is None:
+            best=(min if self.kind=='hearts' else max)(self.points); winners=[i for i,p in enumerate(self.points) if p==best]
+        self.winners=winners; self.finished=True; self.phase='finished'
+        self.note('Game finished. '+('Tie game.' if len(winners)==4 else 'Winner: '+', '.join(f'Seat {i+1}' for i in winners)), 'finish')
+
+    def bot_action(self, seat, difficulty):
+        actions=self.legal_actions(seat)
+        if not actions: return None
+        if difficulty=='easy': return self.rng.choice(actions)
+        h=self.hands[seat]
+        if self.phase=='bid':
+            est=sum(c[1]=='S' and value(c)>=7 or value(c)>=11 for c in h)
+            return {'type':'bid','value':max(1,min(7,est))}
+        if self.phase=='trump':
+            return max(actions,key=lambda a:sum(1+value(c)/10 for c in h if c[1]==a['suit']))
+        if self.kind=='cheat':
+            claim=self.last_claim
+            if claim and {'type':'challenge'} in actions:
+                count=sum(c[0]==claim['rank'] for c in h)
+                if count==4 or self.rng.random() < (0.18 if difficulty=='hard' else 0.08): return {'type':'challenge'}
+            truthful=[a for a in actions if a['type']=='play' and a['card'][0]==RANKS[self.claim_index]]
+            return self.rng.choice(truthful or [a for a in actions if a['type']!='challenge'] or actions)
+        led=self.effective_suit(self.table[0][1]) if self.table else None
+        if self.kind=='hearts':
+            if self.table:
+                safe=[a for a in actions if self.trick_winner(self.table+[(seat,a['card'])])!=seat]
+                if safe: return max(safe,key=lambda a:(a['card']=='QS',a['card'][1]=='H',value(a['card'])))
+            return min(actions,key=lambda a:value(a['card']))
+        if difficulty=='hard' and self.table and self.trick_winner()==(seat+2)%4:
+            safe=[a for a in actions if self.trick_winner(self.table+[(seat,a['card'])])!=seat]
+            if safe:return min(safe,key=lambda a:self.strength(a['card'],led))
+        if self.table:
+            winning=[a for a in actions if self.trick_winner(self.table+[(seat,a['card'])])==seat]
+            if winning:return min(winning,key=lambda a:self.strength(a['card'],led))
+        return min(actions,key=lambda a:self.strength(a['card'],led)) if self.table else max(actions,key=lambda a:value(a['card']))
+
+    def view(self, seat):
+        return dict(kind=self.kind, phase=self.phase, turn=self.turn, hand=self.hands[seat][:], counts=[len(h) for h in self.hands],
+                    table=self.table, last_trick=self.last_trick, bids=self.bids, tricks=self.tricks, points=self.points,
+                    trump=self.trump, finished=self.finished,winners=self.winners,actions=self.legal_actions(seat),
+                    claim_rank=RANKS[self.claim_index],pile_count=len(self.pile),
+                    events=self.events[-12:], metrics=self.metrics[seat] if self.finished else None)
