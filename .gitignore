@@ -25,3 +25,6 @@ dist/
 # Operating system
 .DS_Store
 Thumbs.db
+
+agents/node_modules/
+agents/.mastra/
