@@ -37,7 +37,7 @@
       }else{
         const maker=e.Maker==null?null:e.Maker-1;
         if(maker==null){waiting=true;description='Bidding in progress';}
-        else if(members.includes(maker)){contract=Math.min(e.Bid,6);description='Contract: '+levelName(e.Bid)+' · '+(modes[e.Trump]||modes[e.Hierarchy]||'High');}
+        else if(members.includes(maker)){contract=Math.min(e.Bid,6);description=(g.phase==='bid'?'Current high bid: ':'Contract: ')+levelName(e.Bid)+' · '+(modes[e.Trump]||modes[e.Hierarchy]||'High');}
         else description='Defending · no team bid';
       }
       return {members,name:partnered?(i?'Red Team':'Purple Team'):'Seat '+(i+1),color:partnered?(i?'jack-team-red':'jack-team-purple'):'',points:g.points[members[0]]??0,total,progress,contract,waiting,description};
