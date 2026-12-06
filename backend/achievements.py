@@ -265,6 +265,14 @@ def build_achievement_router(get_room, seat_for):
                 if owner:await asyncio.to_thread(update_receipt,owner,str(key),receipt)
                 return public_receipt(receipt)
 
+    @router.post('/expansion/preview')
+    async def expansion_preview(req:ExpansionClaim,request:Request):
+        accounts.check_origin(request)
+        a=await asyncio.to_thread(accounts.current,request)
+        game,outcome=await asyncio.to_thread(expansion_record,a['id'],req.match_id)
+        entry=await asyncio.to_thread(stored,a['id'],'expansion:'+req.match_id)
+        return {'badges':expansion_badges(game,outcome),'enabled':bool(os.getenv('SOLANA_ISSUER_KEYPAIR','').strip()),'receipt':public_receipt(entry[0]) if entry else None}
+
     @router.post('/expansion/claim')
     async def expansion_claim(req:ExpansionClaim,request:Request):
         accounts.check_origin(request)
