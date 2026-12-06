@@ -31,4 +31,4 @@ assert.equal(H.legalBid([bid],2,'H'),undefined);
 assert.equal(H.bidLabel({level:8,mode:'low'}),'Hog It · Low');
 assert.equal(H.bidLabel({pass:true}),'Pass');
 assert.equal(H.bidLabel(null),'Not bid yet');
-console.log('26 table control assertions passed');
+console.log('25 table control assertions passed');
