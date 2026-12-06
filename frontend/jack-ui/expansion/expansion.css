@@ -7,7 +7,7 @@ body.jack .expansion-panel{margin-bottom:14px;min-width:0}.expansion-seats,.expa
 
 /* v1.7.2: persistent contract scoreboard and compact two-step bidding. */
 .jack-live-scoreboard{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:10px;margin:0 0 14px}
-.jack-live-score{display:flex;flex-direction:column;gap:4px;padding:12px 15px;border:1px solid #9876b580;border-radius:12px;background:var(--panel,#fff);overflow-wrap:anywhere}
+.jack-live-score{display:flex;flex-direction:column;gap:4px;padding:12px 15px;border:1px solid #9876b580;border-radius:12px;overflow-wrap:anywhere}
 .jack-live-score.jack-team-purple{border-left:5px solid #8256c8}.jack-live-score.jack-team-red{border-left:5px solid #c4495c}
 .jack-live-points{font-size:1.4rem;font-weight:800}.jack-live-score small{font-size:.82rem}
 .jack-hog-bidding{display:grid;gap:10px;margin-top:12px;padding:12px;border:1px solid #9876b580;border-radius:12px}
@@ -17,3 +17,5 @@ body.jack .jack-bid-row button[aria-pressed=true]{outline:3px solid #8256c8;outl
 .jack-bid-submit{display:flex;flex-wrap:wrap;gap:8px}.jack-player-bid{font-weight:700}
 body.jack .expansion-hand button.expansion-card:not(:disabled){border:2px solid #8256c8!important}
 body.jack .expansion-hand button.expansion-card:disabled{opacity:.58!important}
+
+.jack-bid-specials button{flex:0 1 auto}.jack-live-score.panel{margin:0}
