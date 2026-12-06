@@ -44,7 +44,7 @@
       preview().then(data=>{if(!alive())return;badges.textContent=(data.badges||[]).join(' • ');if(data.receipt){show(data.receipt);return}status.textContent=data.enabled?'Earned in this completed match. Claim your on-chain receipt.':'Devnet issuer not configured. Contact the host.';button.disabled=!data.enabled}).catch(e=>{if(alive()){status.textContent=e.message;button.textContent='Retry certificate';button.disabled=false}});
     }else status.textContent='Earned in this completed match. Claim your on-chain receipt.';
   }
-  window.JACK_SOLANA={mountExpansion(target,matchId){if(!matchId){target.textContent='Certificate unavailable: missing server match ID. Refresh after deployment.';return}mount(target,()=>request('/expansion/claim',{match_id:matchId}));},request};
+  window.JACK_SOLANA={mountExpansion(target,matchId){if(!matchId){target.textContent='Certificate unavailable: missing server match ID. Refresh after deployment.';return}const body={match_id:matchId};mount(target,()=>request('/expansion/claim',body),()=>request('/expansion/preview',body));},request};
   const panel=document.getElementById('reportPanel');
   if(panel){
     const holder=n('div');panel.append(holder);
