@@ -38,7 +38,7 @@ function scoreStrip(g){
    const names=r.members.map(i=>data.players[i]?.name||'Seat '+(i+1)).join(' & ');
    const title=data.players.length===4?r.name:names;
    const line=r.contract===null?r.total+' tricks':r.waiting?r.total+' tricks · '+r.contract+' bid so far':r.progress+' / '+r.contract+' contract tricks'+(r.total!==r.progress?' ('+r.total+' total)':'');
-   strip.append(box('div',[el('strong',title),el('small',data.players.length===4?names:'Individual scoring'),el('span',r.points+' points','jack-live-points'),el('span',line),el('small',r.description)],'jack-live-score '+r.color));
+   strip.append(box('div',[el('strong',title),el('small',data.players.length===4?names:'Individual scoring'),el('span',r.points+' points','jack-live-points'),el('span',line),el('small',r.description)],'panel jack-live-score '+r.color));
  }
  return strip;
 }
@@ -51,6 +51,7 @@ function hogBidMenu(actions,act,g){
  const wrap=el('section',undefined,'jack-hog-bidding');wrap.setAttribute('aria-label','Choose your Hog It Pig It bid');
  wrap.append(el('h3','Place your bid'),el('p','Choose a level and a mode, then confirm. Pig It and Hog It remain available when legal.','muted'));
  const levels=el('div',undefined,'jack-bid-row');levels.setAttribute('role','group');levels.setAttribute('aria-label','Bid level');
+ const specials=el('div',undefined,'jack-bid-row jack-bid-specials');specials.setAttribute('role','group');specials.setAttribute('aria-label','Special bids');
  const modes=el('div',undefined,'jack-bid-row');modes.setAttribute('role','group');modes.setAttribute('aria-label','Bid mode');
  const confirm=b('Confirm bid',()=>{const a=controls.legalBid(actions,bidChoice.level,bidChoice.mode);if(a)act(a)},'');
  const lb=[],mb=[];
@@ -60,11 +61,11 @@ function hogBidMenu(actions,act,g){
    const exact=controls.legalBid(actions,bidChoice.level,bidChoice.mode);
    confirm.disabled=!exact;confirm.textContent=exact?'Bid '+controls.levelName(bidChoice.level)+' · '+controls.modes[bidChoice.mode]:'Confirm bid';
  }
- for(const level of controls.levels){const node=b(controls.levelName(level),()=>{bidChoice.level=level;if(!controls.legalBid(actions,level,bidChoice.mode))bidChoice.mode=null;update()});lb.push([level,node]);levels.append(node)}
+ for(const level of controls.levels){const node=b(controls.levelName(level),()=>{bidChoice.level=level;if(!controls.legalBid(actions,level,bidChoice.mode))bidChoice.mode=null;update()});lb.push([level,node]);(level<=6?levels:specials).append(node)}
  for(const mode of controls.modeOrder){const node=b(controls.modes[mode],()=>{bidChoice.mode=mode;update()});mb.push([mode,node]);modes.append(node)}
  const pass=actions.find(a=>a.type==='pass');
  const passButton=b('Pass',()=>{if(pass)act(pass)});passButton.disabled=!pass;
- wrap.append(el('strong','1. Bid level'),levels,el('strong','2. High, low or trump suit'),modes,box('div',[confirm,passButton],'jack-bid-submit'));
+ wrap.append(el('strong','1. Bid level'),levels,specials,el('strong','2. High, low or trump suit'),modes,box('div',[confirm,passButton],'jack-bid-submit'));
  update();return wrap;
 }
 function render(){if(data?.community_game)R[data.kind]=data.community_game;if(!page||!data||!R[data.kind])return;const g=data.game,r=R[data.kind];const previousChat=page.querySelector('#expansion-chat-input')?.value||'';const opened=page.querySelector('.expansion-rules')?.open;const activeAction=page.querySelector('#expansion-action-select')?.value;const focused=document.activeElement===page.querySelector('#expansion-chat-input');const oldLog=page.querySelector('.jack-expansion-side ol');const oldScroll=oldLog?.scrollTop;const wasAtBottom=!oldLog||oldLog.scrollHeight-oldLog.clientHeight-oldLog.scrollTop<24;const previous=previousVisual;page.replaceChildren(box('div',[box('div',[el('h1',r.name),el('p',r.category+' · Casual table · '+data.code+(r.creator?' · Created by '+r.creator:''))]),b('Leave table',leave)],'jack-pagehead'));
@@ -98,9 +99,9 @@ function render(){if(data?.community_game)R[data.kind]=data.community_game;if(!p
  const direct=controls.directActions(actions,handCards,layout.chooseCard);
  hand.append(box('div',handCards.map(c=>{const matching=cardMoves(c);return card(c,()=>{if(multi){if(chosen.includes(c))chosen=chosen.filter(x=>x!==c);else if(chosen.length<(passing?3:4))chosen.push(c);render();return}if(matching.length===1&&!layout.chooseCard)act(matching[0]);else choose(selectedCard===c?null:{type:'card',card:c})},!multi&&!matching.length,multi?chosen.includes(c):selectedCard===c)}),'expansion-hand'));
  if(multi){const submit=b(passing?'Pass selected cards ('+chosen.length+'/3)':'Claim '+chosen.length+' selected card(s)',()=>{const action=passing?actions.find(a=>a.type==='pass_cards'&&a.cards.every(c=>chosen.includes(c))):{type:'claim',cards:chosen.slice()};if(action)send('/move',{action,revision:data.revision})},'');submit.disabled=passing?chosen.length!==3:!chosen.length;hand.append(submit)}
- else if(data.kind==='hog-it-pig-it'&&g.phase==='bid'&&actions.some(a=>a.type==='bid')){hand.append(hogBidMenu(actions,act,g));}
+ else if(data.kind==='hog-it-pig-it'&&g.phase==='bid'&&actions.length){hand.append(hogBidMenu(actions,act,g));}
  else{
-  const visible=(selectedCard?actions.filter(a=>cardMoves(selectedCard).includes(a)):actions).filter(a=>!direct.has(a));
+  const visible=(selectedCard?actions.filter(a=>cardMoves(selectedCard).includes(a)||(data.kind==='kings-corner'&&a.type==='end')):actions).filter(a=>!direct.has(a));
   if(selectedCard)hand.append(b('Clear selection',()=>choose(null)));
   const displayed=layout.handled?visible.filter(a=>!layout.handled(a)):visible;
   if(displayed.length&&displayed.length<=36)hand.append(box('div',displayed.map(a=>b(a.label,()=>act(a),'jack-secondary')),'expansion-actions'));
